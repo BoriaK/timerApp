@@ -4,6 +4,9 @@ package.name = timerapp
 package.domain = org.example
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,wav
+icon.filename = %(source.dir)s/icons/icon.png
+icon.adaptive_foreground.filename = %(source.dir)s/icons/icon_foreground.png
+icon.adaptive_background.filename = %(source.dir)s/icons/icon_background.png
 source.exclude_patterns = test_*.py
 version = 0.5
 requirements = python3,kivy,pyjnius,android,charset_normalizer==3.4.4
