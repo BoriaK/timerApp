@@ -1,5 +1,13 @@
 from presets import (DEFAULT_PRESETS, add_preset, delete_preset, describe,
-                     load_presets, save_presets)
+                     load_presets, move_preset, save_presets)
+
+
+def test_move_preset():
+    items = ["a", "b", "c", "d"]
+    assert move_preset(items, 3, 0) == ["d", "a", "b", "c"]
+    assert move_preset(items, 0, 2) == ["b", "c", "a", "d"]
+    assert move_preset(items, 1, 9) == items  # out of range: unchanged
+    assert items == ["a", "b", "c", "d"]
 
 
 def test_first_run_gets_defaults_and_roundtrip(tmp_path):

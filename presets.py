@@ -54,6 +54,14 @@ def add_preset(presets, name, work, rest, rounds) -> list:
     return result
 
 
+def move_preset(presets, old, new) -> list:
+    """Return a new list with the item at index `old` moved to index `new`."""
+    result = list(presets)
+    if 0 <= old < len(result) and 0 <= new < len(result):
+        result.insert(new, result.pop(old))
+    return result
+
+
 def delete_preset(presets, name) -> list:
     return [p for p in presets if p["name"] != name]
 

@@ -18,7 +18,8 @@ from kivy.uix.togglebutton import ToggleButton
 
 import background
 from last_used import load_last_used, save_last_used
-from presets import add_preset, delete_preset, describe, load_presets, save_presets
+from presets import (add_preset, delete_preset, describe, load_presets, move_preset,
+                     save_presets)
 from settings import load_settings, save_settings
 from timer_logic import (MAX_SECONDS, CountdownTimer, IntervalTimer, format_time,
                          parse_duration, split_minutes_seconds)
@@ -42,6 +43,7 @@ FINISHED_SCREEN_SECONDS = 1  # how long "WORKOUT FINISHED" shows before returnin
 PRESETS = {
     "30 sec": 30,
     "1 min": 60,
+    "2 min": 120,
     "3 min": 180,
     "5 min": 300,
     "10 min": 600,
@@ -368,12 +370,73 @@ class CountRow(BoxLayout):
         self.value = self.value + delta
 
 
+class DragHandle(Button):
+    """Grip on a preset row: hold and drag it up or down to move the row."""
+
+    def __init__(self, popup, preset, **kwargs):
+        super().__init__(text="=", font_size="28sp", bold=True, **kwargs)
+        self.popup = popup
+        self.preset = preset
+        self.idle_color = tuple(self.background_color)
+
+    def hit(self, touch):
+        # normalized touch coords are immune to the transforms applied while dispatching
+        x, y = self.to_window(*self.pos)
+        tx, ty = touch.sx * Window.width, touch.sy * Window.height
+        return x <= tx <= x + self.width and y <= ty <= y + self.height
+
+    def on_touch_down(self, touch):
+        if not self.hit(touch):
+            return False
+        touch.grab(self)
+        self.background_color = (0.3, 0.6, 1, 1)
+        self.popup.start_drag()
+        return True
+
+    def on_touch_move(self, touch):
+        if touch.grab_current is not self:
+            return False
+        self.popup.drag_to(self.preset, touch.sy * Window.height)
+        return True
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is not self:
+            return False
+        touch.ungrab(self)
+        self.background_color = self.idle_color
+        self.popup.end_drag()
+        return True
+
+
+class PresetScroll(ScrollView):
+    """Scrolls normally, but leaves touches that start on a drag handle to the handle."""
+
+    _saved_scroll = None
+
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos) and any(
+                isinstance(w, DragHandle) and w.hit(touch) for w in self.walk()):
+            self._saved_scroll = (self.do_scroll_x, self.do_scroll_y)
+            self.do_scroll_x = self.do_scroll_y = False
+        return super().on_touch_down(touch)
+
+    def on_touch_up(self, touch):
+        result = super().on_touch_up(touch)
+        if self._saved_scroll:
+            self.do_scroll_x, self.do_scroll_y = self._saved_scroll
+            self._saved_scroll = None
+        return result
+
+
 class PresetsPopup(Popup):
-    """Save the current Work/Rest setup under a name, or load/delete a saved one."""
+    """Save the current Work/Rest setup under a name, or load/delete/reorder saved ones."""
 
     def __init__(self, view, **kwargs):
         self.view = view
         self.items = load_presets(view.presets_path)
+        self._drag_y = None
+        self._drag_changed = False
+        self._autoscroll = None
         content = BoxLayout(orientation="vertical", spacing=10, padding=10)
 
         # dp (not raw pixels) so rows stay tall enough on high-density phone screens
@@ -391,7 +454,8 @@ class PresetsPopup(Popup):
                                    on_release=lambda *_: self.save_current()))
         content.add_widget(save_row)
 
-        scroll = ScrollView()
+        scroll = PresetScroll()
+        self.scroll = scroll
         self.list = GridLayout(cols=1, spacing=6, size_hint_y=None)
         self.list.bind(minimum_height=self.list.setter("height"))
         scroll.add_widget(self.list)
@@ -410,6 +474,7 @@ class PresetsPopup(Popup):
                                        height=dp(60), color=(0.7, 0.7, 0.75, 1)))
         for preset in self.items:
             row = BoxLayout(size_hint_y=None, height=dp(88), spacing=6)
+            row.add_widget(DragHandle(self, preset, size_hint_x=0.16))
             row.add_widget(Button(
                 text=f"{preset['name']}\n[size=14sp]{describe(preset)}[/size]",
                 markup=True, halign="center", valign="middle", font_size="18sp",
@@ -419,6 +484,50 @@ class PresetsPopup(Popup):
                 text="X", size_hint_x=0.18, background_color=(0.8, 0.3, 0.3, 1),
                 on_release=lambda _b, p=preset: self.delete(p)))
             self.list.add_widget(row)
+
+    def start_drag(self):
+        self._drag_changed = False
+        self._autoscroll = Clock.schedule_interval(self._scroll_near_edge, 1 / 30)
+
+    def drag_to(self, preset, window_y):
+        """Move `preset`'s row to wherever the finger is."""
+        self._drag_y = window_y
+        old = next((i for i, p in enumerate(self.items) if p is preset), None)
+        if old is None:
+            return
+        top = self.list.to_window(0, self.list.top)[1]
+        pitch = dp(88) + self.list.spacing[1]
+        new = max(0, min(len(self.items) - 1, int((top - window_y) // pitch)))
+        if new == old:
+            return
+        self.items = move_preset(self.items, old, new)
+        self._drag_changed = True
+        row = self.list.children[len(self.items) - 1 - old]  # children are bottom-up
+        self.list.remove_widget(row)
+        self.list.add_widget(row, index=len(self.items) - 1 - new)
+
+    def _scroll_near_edge(self, dt):
+        if self._drag_y is None or self.list.height <= self.scroll.height:
+            return
+        edge = dp(50)
+        top = self.scroll.to_window(0, self.scroll.top)[1]
+        bottom = self.scroll.to_window(0, self.scroll.y)[1]
+        if self._drag_y > top - edge:
+            speed = 1
+        elif self._drag_y < bottom + edge:
+            speed = -1
+        else:
+            return
+        span = self.list.height - self.scroll.height
+        self.scroll.scroll_y = max(0, min(1, self.scroll.scroll_y + speed * dp(400) * dt / span))
+
+    def end_drag(self):
+        if self._autoscroll:
+            self._autoscroll.cancel()
+            self._autoscroll = None
+        self._drag_y = None
+        if self._drag_changed:
+            save_presets(self.view.presets_path, self.items)
 
     def save_current(self):
         work, rest, rounds = self.view.current_setup()
