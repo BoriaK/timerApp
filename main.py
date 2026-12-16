@@ -1,5 +1,9 @@
 from pathlib import Path
 
+import audio_guard
+
+audio_guard.silence_if_audio_hangs()
+
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.audio import SoundLoader
